@@ -247,6 +247,8 @@ def ensure_datasets(verbose=False):
         "movies.csv",
         "outliers2.csv",
         "fourgroups.csv",
+        # CAUSAL INFERENCE
+        "learning1.csv", "learning2.csv", "learning4.csv", "promotions.csv",
         # OTHER
         "oecd_bli.csv",
     ]
