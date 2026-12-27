@@ -12,6 +12,53 @@ from statsmodels.nonparametric import smoothers_lowess
 # Simple linear regression
 ################################################################################
 
+def _get_simple_reg_predictor(lmres):
+    """
+    Extract the single predictor series, its column index, and the optional
+    constant column index from a simple linear regression result `lmres`.
+    """
+    exog = np.asarray(lmres.model.exog)
+    if exog.ndim == 1:
+        exog = exog[:, None]
+    exog_names = list(lmres.model.exog_names)
+    if "Intercept" in exog_names:
+        const_idx = exog_names.index("Intercept")
+    else:
+        const_idx = getattr(lmres.model.data, "const_idx", None)
+        if const_idx is not None and len(exog_names) == 1:
+            if exog_names[0] not in ("Intercept", "const"):
+                const_idx = None
+
+    pred_indices = [
+        idx for idx in range(len(exog_names))
+        if idx != const_idx
+    ]
+    if len(pred_indices) != 1:
+        raise ValueError(
+            "Expected a simple linear regression model with 1 predictor, "
+            f"got {len(pred_indices)} ({exog_names})."
+        )
+
+    pred_idx = pred_indices[0]
+    xs = pd.Series(exog[:, pred_idx], name=str(exog_names[pred_idx]))
+    return xs, pred_idx, const_idx
+
+
+def _predict_simple_reg(lmres, xgrid, pred_idx, const_idx):
+    """
+    Evaluate predictions for `lmres` along `xgrid` for a simple linear model,
+    supporting formula and array/DataFrame fits with or without an intercept.
+    """
+    exog = np.asarray(lmres.model.exog)
+    if exog.ndim == 1:
+        exog = exog[:, None]
+    exog_grid = np.empty((len(xgrid), exog.shape[1]), dtype=float)
+    if const_idx is not None:
+        exog_grid[:, const_idx] = exog[0, const_idx]
+    exog_grid[:, pred_idx] = xgrid
+    return lmres.get_prediction(exog_grid, transform=False)
+
+
 def plot_reg(lmres, ax=None):
     """
     Plot the best-fitting line of the simple linear regression
@@ -19,12 +66,12 @@ def plot_reg(lmres, ax=None):
     """
     ax = plt.gca() if ax is None else ax
     # Draw scatter plot of the data
-    xs = lmres.model.data.orig_exog.iloc[:,1]
-    ys = lmres.model.data.orig_endog.iloc[:,0]
+    xs, pred_idx, const_idx = _get_simple_reg_predictor(lmres)
+    ys = pd.Series(np.asarray(lmres.model.endog), name=str(lmres.model.endog_names))
     sns.scatterplot(x=xs, y=ys, ax=ax)
     # Plot the model's predictions
     xgrid = np.linspace(np.min(xs), np.max(xs), 100)
-    ypred = lmres.get_prediction({xs.name: xgrid})
+    ypred = _predict_simple_reg(lmres, xgrid, pred_idx, const_idx)
     sns.lineplot(x=xgrid, y=ypred.predicted, ax=ax)
     return ax
 
@@ -62,16 +109,16 @@ def plot_pred_bands(lmres, ax=None,
     If `ci_obs` is True: draw a (1-ci_obs)-CI for the predicted values.
     """
     ax = plt.gca() if ax is None else ax
-    xs = lmres.model.data.orig_exog.iloc[:,1]
-    n = lmres.nobs
+    xs, pred_idx, const_idx = _get_simple_reg_predictor(lmres)
+    df = lmres.df_resid
 
     # Get model predicitons
     xgrid = np.linspace(np.min(xs), np.max(xs), 100)
-    ypred = lmres.get_prediction({xs.name: xgrid})
+    ypred = _predict_simple_reg(lmres, xgrid, pred_idx, const_idx)
 
     if ci_mean:
         # Draw the confidence interval for the mean predictions
-        t_05, t_95 = tdist(df=n-2).ppf([alpha_mean/2, 1-alpha_mean/2])
+        t_05, t_95 = tdist(df=df).ppf([alpha_mean/2, 1-alpha_mean/2])
         lower_mean = ypred.predicted + t_05*ypred.se_mean
         upper_mean = ypred.predicted + t_95*ypred.se_mean
         if lab_mean:
@@ -83,7 +130,7 @@ def plot_pred_bands(lmres, ax=None,
 
     if ci_obs:
         # Draw the confidence interval for the predicted observations
-        t_05, t_95 = tdist(df=n-2).ppf([alpha_obs/2, 1-alpha_obs/2])
+        t_05, t_95 = tdist(df=df).ppf([alpha_obs/2, 1-alpha_obs/2])
         lower_obs = ypred.predicted + t_05*ypred.se_obs
         upper_obs = ypred.predicted + t_95*ypred.se_obs
         if lab_obs:
